@@ -1,0 +1,91 @@
+name: Build appx
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Prepare package files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg\Assets, out | Out-Null
+
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+            <Identity Name="Giga50.Skype" Publisher="CN=Giga50" Version="1.0.0.0" ProcessorArchitecture="neutral" />
+            <Properties>
+              <DisplayName>Skype</DisplayName>
+              <PublisherDisplayName>Giga50</PublisherDisplayName>
+              <Logo>Assets\StoreLogo.png</Logo>
+            </Properties>
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.10240.0" MaxVersionTested="10.0.15063.0" />
+            </Dependencies>
+            <Resources>
+              <Resource Language="en-US" />
+            </Resources>
+            <Applications>
+              <Application Id="App" StartPage="https://giga50.github.io/Skype/">
+                <uap:VisualElements DisplayName="Skype" Description="Skype messenger" BackgroundColor="#00a8e8" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
+                  <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" />
+                  <uap:SplashScreen Image="Assets\SplashScreen.png" />
+                </uap:VisualElements>
+                <uap:ApplicationContentUriRules>
+                  <uap:Rule Match="https://giga50.github.io/Skype/" Type="include" WindowsRuntimeAccess="none" />
+                </uap:ApplicationContentUriRules>
+              </Application>
+            </Applications>
+            <Capabilities>
+              <Capability Name="internetClient" />
+            </Capabilities>
+          </Package>
+          '@ | Set-Content -Encoding utf8 pkg\AppxManifest.xml
+
+          @'
+          from PIL import Image, ImageDraw
+          def icon(w, h, path):
+              im = Image.new("RGB", (w, h), "#00a8e8")
+              d = ImageDraw.Draw(im)
+              s = min(w, h); cx, cy = w // 2, h // 2; r = int(s * 0.34)
+              d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+              d.polygon([(cx - r * 0.55, cy + r * 0.75), (cx - r * 0.75, cy + r * 1.25), (cx - r * 0.1, cy + r * 0.95)], fill="white")
+              dr = max(2, int(s * 0.045))
+              for i in (-1, 0, 1):
+                  x = cx + i * int(s * 0.14)
+                  d.ellipse([x - dr, cy - dr, x + dr, cy + dr], fill="#00a8e8")
+              im.save(path)
+          for n, w, h in [("StoreLogo", 50, 50), ("Square44x44Logo", 44, 44), ("Square71x71Logo", 71, 71),
+                          ("Square150x150Logo", 150, 150), ("Wide310x150Logo", 310, 150), ("SplashScreen", 620, 300)]:
+              icon(w, h, "pkg/Assets/%s.png" % n)
+              icon(w * 2, h * 2, "pkg/Assets/%s.scale-200.png" % n)
+          '@ | Set-Content -Encoding utf8 gen.py
+          python -m pip install pillow
+          python gen.py
+
+      - name: Pack and sign
+        shell: pwsh
+        run: |
+          $mk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          $bin = $mk.DirectoryName
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Giga50" -KeyUsage DigitalSignature `
+            -FriendlyName "Giga50" -CertStoreLocation "Cert:\CurrentUser\My" `
+            -NotBefore (Get-Date).AddYears(-5) -NotAfter (Get-Date).AddYears(25) `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "giga50" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath out\Giga50.pfx -Password $pw | Out-Null
+          Export-Certificate -Cert $cert -FilePath out\Giga50.cer | Out-Null
+          & "$bin\makeappx.exe" pack /d pkg /p out\Skype.appx /o
+          & "$bin\signtool.exe" sign /fd SHA256 /f out\Giga50.pfx /p giga50 out\Skype.appx
+          Remove-Item out\Giga50.pfx
+
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: skype-appx
+          path: |
+            out/Skype.appx
+            out/Giga50.cer
+            
