@@ -3,10 +3,15 @@ name: Build appx
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Prepare package files
         shell: pwsh
         run: |
@@ -81,11 +86,26 @@ jobs:
           & "$bin\signtool.exe" sign /fd SHA256 /f out\Giga50.pfx /p giga50 out\Skype.appx
           Remove-Item out\Giga50.pfx
 
-      - name: Upload result
+      - name: Upload appx
         uses: actions/upload-artifact@v4
         with:
           name: skype-appx
-          path: |
-            out/Skype.appx
-            out/Giga50.cer
-            
+          path: out/Skype.appx
+
+      - name: Upload certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: skype-cert
+          path: out/Giga50.cer
+
+      - name: Publish to dist folder
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item out\Skype.appx, out\Giga50.cer dist\
+          git add dist
+          git commit -m "Add built appx"
+          git push
+          
